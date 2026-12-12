@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import AnswerCard from './components/AnswerCard'
 import TracePanel from './components/TracePanel'
 import { SqlBlock } from './lib/sql'
-import { askStream, fetchSuggestions } from './lib/api'
+import { askStream, fetchConfig } from './lib/api'
 import { formatCost } from './lib/format'
 
 const MAX_HISTORY = 5
@@ -32,12 +32,12 @@ export default function App() {
   const [showSQL, setShowSQL] = useState(false)
   const [showTrace, setShowTrace] = useState(false)
   const [history, setHistory] = useState([])
-  const [suggestions, setSuggestions] = useState([])
+  const [appConfig, setAppConfig] = useState({ dataset: '', suggestions: [], placeholder: 'Ask a question about your data' })
   const inputRef = useRef(null)
   const abortRef = useRef(null)
 
   useEffect(() => {
-    fetchSuggestions().then(setSuggestions)
+    fetchConfig().then(setAppConfig)
     return () => abortRef.current?.abort()
   }, [])
 
@@ -131,7 +131,7 @@ export default function App() {
             value={query}
             maxLength={500}
             onChange={e => setQuery(e.target.value)}
-            placeholder={history.length ? 'Ask a follow-up…' : 'e.g. What are the top 3 nations by number of customers?'}
+            placeholder={history.length ? 'Ask a follow-up…' : appConfig.suggestions.length ? `e.g. ${appConfig.placeholder}` : appConfig.placeholder}
             className="flex-1 bg-transparent text-gray-900 text-[15px] placeholder-gray-400 outline-none py-1"
           />
           <button
@@ -146,7 +146,7 @@ export default function App() {
         {/* Suggestion pills / conversation state */}
         {history.length === 0 ? (
           <div className="flex gap-3 mt-4 justify-center flex-wrap">
-            {suggestions.map(({ label, q }) => (
+            {appConfig.suggestions.map(({ label, q }) => (
               <button
                 key={label}
                 type="button"
@@ -251,7 +251,7 @@ export default function App() {
 
         {/* Footer */}
         <p className="mt-16 text-center text-[12px] text-gray-400">
-          Read-only access to the TPC-H sample database
+          {appConfig.dataset ? `Read-only access to the ${appConfig.dataset} database` : 'Read-only access to your database'}
         </p>
 
       </div>

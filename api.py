@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 import config
 from agent import run_agent
+from dataset import get_ui_config
 from db_setup import DatabaseNotReady
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -99,7 +100,11 @@ async def health():
 
 @app.get("/config")
 async def get_config():
-    return {"suggestions": config.SUGGESTIONS}
+    try:
+        return await run_in_threadpool(get_ui_config)
+    except Exception:  # e.g. database not built yet: the UI still loads and shows the real error on ask
+        log.exception("Could not read dataset config")
+        return {"dataset": "", "suggestions": [], "placeholder": "Ask a question about your data"}
 
 
 @app.post("/ask")

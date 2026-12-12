@@ -1,6 +1,6 @@
 # Text-to-SQL Analyst Agent
 
-Ask business questions in plain English. The agent inspects the schema, writes SQL, runs it in a sandbox, fixes its own errors, and answers with a table, a chart and the SQL behind it.
+Ask questions about your data in plain English. The agent reads the schema, writes SQL, runs it in a sandbox, fixes its own errors, and answers with a table, a chart and the SQL behind it. It works on **any DuckDB database** (your own CSV, Parquet or JSON files, or an existing `.duckdb` file) and ships with the TPC-H benchmark as a ready-made demo.
 
 **Stack:** Python · FastAPI (SSE streaming) · DuckDB · Anthropic Claude (Haiku 4.5 + Sonnet 4.6) · React 19 · Vite · Tailwind v4 · Recharts
 
@@ -14,13 +14,13 @@ Ask business questions in plain English. The agent inspects the schema, writes S
 - **Answer verification:** numbers in the answer are cross-checked against the query result, and the UI warns when any can't be matched.
 - **Live UI:** streamed progress, follow-up questions ("and for 1996?"), results table, bar chart, CSV export, copyable SQL, and a "how I got this" trace.
 - **Cost tracking:** every response includes token usage and an estimated `cost_usd`.
-- **Evals and tests:** a 40-case benchmark with gold SQL, plus 144 pytest tests and CI.
+- **Evals and tests:** a 40-case benchmark with gold SQL, plus 164 pytest tests and CI.
 
 ## How it works
 
 ```
-question ──► router.py ──► agent.py (tool loop) ──► tools.py ──► tpch.duckdb
-             Haiku / Sonnet   run_sql, sample_table   sandbox       TPC-H, 8 tables
+question ──► router.py ──► agent.py (tool loop) ──► tools.py ──► your DuckDB file
+             Haiku / Sonnet   run_sql, sample_table   sandbox       any dataset
                               │                                     
                               └─► verify.py: check numbers ──► answer + table + chart
 ```
@@ -33,7 +33,8 @@ question ──► router.py ──► agent.py (tool loop) ──► tools.py �
 | `tools.py` | Tool definitions and sandboxed SQL execution |
 | `verify.py` | Answer-vs-result number check |
 | `config.py` | Models, limits, pricing, suggestions (single source of truth) |
-| `db_setup.py` | Loads TPC-H (scale 0.1) into DuckDB |
+| `dataset.py` | Per-database notes, name and example questions for the prompt and UI |
+| `db_setup.py` | Loads TPC-H, or imports your own CSV / Parquet / JSON files, into DuckDB |
 | `evals.py`, `compare_runs.py` | Benchmark runner and before/after comparison |
 | `frontend/` | React app (`components/`, `lib/` for SSE client, formatting, SQL highlighter) |
 
@@ -49,7 +50,8 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 cp .env.example .env          # then set ANTHROPIC_API_KEY=sk-ant-...
-python db_setup.py            # one-off, ~27 MB, needs network for DuckDB's tpch extension
+python db_setup.py            # demo data: TPC-H, one-off, ~27 MB, needs network for DuckDB's tpch extension
+                              # (or skip it and use your own data, see below)
 
 cd frontend && npm install && cd ..
 ```
@@ -71,6 +73,11 @@ Defaults live in `config.py`. Override them in `.env`:
 |---|---|---|
 | `ANTHROPIC_API_KEY` | none | Required |
 | `HAIKU_MODEL` / `SONNET_MODEL` | Haiku 4.5 / Sonnet 4.6 | Swap model versions |
+| `DATABASE_PATH` | `tpch.duckdb` | The DuckDB file to query ([your own data](#using-your-own-dataset)) |
+| `DATASET_NAME` | file name | Name shown in the UI |
+| `DATASET_NOTES_FILE` | none | Text added to the prompt about your data |
+| `DATASET_SUGGESTIONS_FILE` | none | JSON list of example questions for the UI |
+| `SCHEMA_PROMPT_MAX_CHARS` | `20000` | Larger schemas are sent as a table outline and read on demand |
 | `QUERY_TIMEOUT_S` | `15` | Per-query timeout |
 | `DUCKDB_MEMORY_LIMIT` / `DUCKDB_THREADS` | `1GB` / `2` | DuckDB resources |
 | `RATE_LIMIT_PER_MIN` | `20` | Per-IP limit, `0` disables |
@@ -81,6 +88,46 @@ Defaults live in `config.py`. Override them in `.env`:
 - SQL runs on a read-only DuckDB connection with external access disabled (no `read_csv`, `glob` or HTTP) and a locked configuration.
 - The API rate-limits per IP, caps question length (500 chars) and never returns internal error text.
 - **There is no authentication.** Every request spends API credits, so keep it local or put it behind an authenticating reverse proxy.
+
+## Using your own dataset
+
+The query loop is dataset-agnostic. Only the database file changes.
+
+**1. Get your data into DuckDB.** Pick one:
+
+```bash
+# CSV / TSV / Parquet / JSON files or folders: one table per file, named after the file
+python db_setup.py import path/to/folder --db shop.duckdb
+
+# or use a DuckDB file you already have: no import needed
+```
+
+**2. Point the agent at it** in `.env`, then restart the backend:
+
+```
+DATABASE_PATH=shop.duckdb
+```
+
+Tables, views and other schemas are picked up automatically, the UI shows the database name, and the schema goes into the prompt. For databases with many tables the prompt carries a table outline and the agent reads columns on demand (`SCHEMA_PROMPT_MAX_CHARS`).
+
+**3. Tell the agent what the data means (recommended).** The agent also generates notes from the database itself (row counts, declared keys, columns shared between tables), but your own notes make answers noticeably better. Put them in `shop.notes.md` next to the database (or set `DATASET_NOTES_FILE`):
+
+```
+Amounts are in euro cents. Orders with status 'X' are cancelled and must be excluded from revenue.
+sales.customer_id joins customers.id. The fiscal year starts in April.
+```
+
+Optional: `shop.suggestions.json` (or `DATASET_SUGGESTIONS_FILE`) sets the example questions on the home screen:
+
+```json
+[{"label": "Top products", "q": "What are our top 5 products by revenue?"}]
+```
+
+**4. Evaluate it (optional).** Write cases in the same format as `test_cases.json` (a question, an expected answer, a `match_type` and a gold SQL query) and run `python evals.py --cases shop_cases.json`.
+
+The built-in routing heuristics (`router.py`) look at the wording of the question, not the data, so they apply to any dataset. The TPC-H demo is detected automatically and keeps its hand-written notes.
+
+---
 
 ## Tests
 

@@ -41,6 +41,7 @@ def _json_default(obj):
 _lock = threading.Lock()
 _base_conn = None  # type: Optional[duckdb.DuckDBPyConnection]
 _schema_cache = None  # type: Optional[dict]
+_table_refs = {}  # type: dict
 
 
 def _cursor() -> duckdb.DuckDBPyConnection:
@@ -60,19 +61,48 @@ def reset_state() -> None:
             _base_conn.close()
         _base_conn = None
         _schema_cache = None
+        _table_refs.clear()
+
+
+def _quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
 
 
 def load_schema() -> dict:
+    """{table: [{"column", "type"}]} for every table and view of the current database.
+
+    Tables in the default `main` schema use their bare name; others are `schema.table`.
+    """
     global _schema_cache
     if _schema_cache is not None:
         return _schema_cache
     cur = _cursor()
-    schema = {}
-    for (table_name,) in cur.execute("SHOW TABLES").fetchall():
-        cols = cur.execute(f'DESCRIBE "{table_name}"').fetchall()
-        schema[table_name] = [{"column": c[0], "type": c[1]} for c in cols]
+    rels = cur.execute(
+        "SELECT schema_name, table_name FROM ("
+        "  SELECT schema_name, table_name FROM duckdb_tables() "
+        "  WHERE NOT internal AND database_name = current_database() "
+        "  UNION ALL "
+        "  SELECT schema_name, view_name FROM duckdb_views() "
+        "  WHERE NOT internal AND database_name = current_database()"
+        ") ORDER BY schema_name <> 'main', schema_name, table_name"
+    ).fetchall()
+    schema, refs = {}, {}
+    for schema_name, table_name in rels:
+        key = table_name if schema_name == "main" else f"{schema_name}.{table_name}"
+        ref = f"{_quote(schema_name)}.{_quote(table_name)}"
+        cols = cur.execute(f"DESCRIBE {ref}").fetchall()
+        schema[key] = [{"column": c[0], "type": c[1]} for c in cols]
+        refs[key.lower()] = ref
     _schema_cache = schema
+    _table_refs.clear()
+    _table_refs.update(refs)
     return schema
+
+
+def table_ref(name: str) -> str:
+    """Quoted SQL reference for a table name returned by load_schema() (case-insensitive)."""
+    load_schema()
+    return _table_refs[name.lower()]
 
 
 def get_schema_text() -> str:
@@ -81,6 +111,11 @@ def get_schema_text() -> str:
         f"{table}({', '.join(c['column'] + ' ' + c['type'] for c in cols)})"
         for table, cols in load_schema().items()
     )
+
+
+def get_schema_outline() -> str:
+    """Table names with column counts only, for databases too big to embed in full."""
+    return "\n".join(f"{table} ({len(cols)} columns)" for table, cols in load_schema().items())
 
 
 # ── SQL safety ─────────────────────────────────────────────────────────────────
@@ -152,7 +187,7 @@ TOOL_DEFINITIONS = [
         "name": "get_schema",
         "description": (
             "Returns the database schema: all table names and their columns with data types. "
-            "The schema is already in your instructions, so only call this to re-check specific tables. "
+            "The schema may already be in your instructions; call this to re-check specific tables or when it is not. "
             "Optionally filter to specific tables by passing table_names."
         ),
         "input_schema": {
@@ -244,7 +279,7 @@ def _dispatch(tool_name: str, tool_input: dict) -> dict:
             limit = max(1, min(int(tool_input.get("limit", 5)), 20))
         except (TypeError, ValueError):
             return {"error": "limit must be an integer between 1 and 20."}
-        result = run_query(f'SELECT * FROM "{table}" LIMIT {limit}', max_rows=limit)
+        result = run_query(f"SELECT * FROM {table_ref(table)} LIMIT {limit}", max_rows=limit)
         return result if "error" in result else {"columns": result["columns"], "rows": result["rows"]}
 
     return {"error": f"Unknown tool: {tool_name}"}

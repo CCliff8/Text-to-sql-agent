@@ -9,13 +9,16 @@ async function errorDetail(res) {
   return `Request failed (${res.status}).`
 }
 
-export async function fetchSuggestions() {
+const DEFAULT_CONFIG = { dataset: '', suggestions: [], placeholder: 'Ask a question about your data' }
+
+// Dataset name, example questions and input placeholder, all driven by the backend's database.
+export async function fetchConfig() {
   try {
     const res = await fetch('/config')
-    if (!res.ok) return []
-    return (await res.json()).suggestions ?? []
+    if (!res.ok) return DEFAULT_CONFIG
+    return { ...DEFAULT_CONFIG, ...(await res.json()) }
   } catch {
-    return []
+    return DEFAULT_CONFIG
   }
 }
 

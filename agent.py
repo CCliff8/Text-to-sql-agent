@@ -18,30 +18,27 @@ import anthropic
 import config
 from config import MODEL_FALLBACK, MODEL_PRIMARY  # re-exported for callers
 from router import classify
-from tools import TOOL_DEFINITIONS, execute_tool, get_schema_text, result_is_error
+from dataset import get_notes
+from tools import TOOL_DEFINITIONS, execute_tool, get_schema_outline, get_schema_text, result_is_error
 from verify import check_answer
 
 log = logging.getLogger(__name__)
 
-SYSTEM_PROMPT_TEMPLATE = """You are an expert SQL analyst. Your job is to answer business questions by querying a DuckDB database.
+SYSTEM_PROMPT_TEMPLATE = """You are an expert SQL analyst. Your job is to answer questions about the data in a DuckDB database by querying it.
 
-Database schema (already loaded, so you do not need to call get_schema):
-{schema}
+{schema_section}
 
-TPC-H notes:
-- Column names carry a table prefix: c_ customer, o_ orders, l_ lineitem, p_ part, s_ supplier, ps_ partsupp, n_ nation, r_ region.
-- Join keys: orders.o_custkey = customer.c_custkey; lineitem.l_orderkey = orders.o_orderkey; lineitem.l_partkey = part.p_partkey; lineitem.l_suppkey = supplier.s_suppkey; partsupp(ps_partkey, ps_suppkey) links part and supplier; customer.c_nationkey and supplier.s_nationkey = nation.n_nationkey; nation.n_regionkey = region.r_regionkey.
-- Revenue is SUM(l_extendedprice * (1 - l_discount)) over lineitem. o_totalprice is the order total.
-- Order dates span 1992-1998. o_orderstatus is one of F, O, P. Dates are DATE type; use DATE '1995-01-01' syntax.
+Dataset notes:
+{notes}
 
 Workflow:
 1. Write and execute SQL with run_sql. Use sample_table only if you need to see data formats or value ranges.
 2. If the SQL returns an error, fix it and retry. You have up to {max_errors} failed attempts.
-3. Once you have the results, provide a clear, concise answer to the business question.
+3. Once you have the results, provide a clear, concise answer to the question.
 
 Rules:
 - Always use fully qualified column names (table.column) in JOINs.
-- For monetary values, round to 2 decimal places in your answer.
+- Round monetary values and other decimals to 2 decimal places in your answer.
 - If the question asks for a number (count, sum, etc.), state the number clearly in your final answer.
 - Questions may be follow-ups to earlier ones in this conversation; use the earlier context to resolve references like "and for 1996?".
 - Do not explain the SQL unless asked. Focus on the answer.
@@ -58,7 +55,17 @@ def get_client() -> anthropic.Anthropic:
 @lru_cache(maxsize=1)
 def get_system_blocks() -> list:
     """System prompt with the live schema embedded, marked cacheable."""
-    text = SYSTEM_PROMPT_TEMPLATE.format(schema=get_schema_text(), max_errors=config.MAX_SQL_ERRORS)
+    schema_text = get_schema_text()
+    if len(schema_text) <= config.SCHEMA_PROMPT_MAX_CHARS:
+        schema_section = f"Database schema (already loaded, so you do not need to call get_schema):\n{schema_text}"
+    else:  # too big to embed: give the outline and let the model pull columns on demand
+        schema_section = (
+            "Database tables (the schema is large: call get_schema with table_names to see the columns "
+            f"before querying a table):\n{get_schema_outline()}"
+        )
+    text = SYSTEM_PROMPT_TEMPLATE.format(
+        schema_section=schema_section, notes=get_notes(), max_errors=config.MAX_SQL_ERRORS
+    )
     return [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]
 
 
@@ -234,10 +241,13 @@ def run_agent(
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    for q in [
+    import sys
+
+    questions = sys.argv[1:] or [
         "How many customers are in the database?",
         "What are the top 3 nations by number of customers?",
-    ]:
+    ]
+    for q in questions:
         result = run_agent(q)
         print(f"\nAnswer:     {result['answer']}")
         print(f"SQL:        {result['sql']}")

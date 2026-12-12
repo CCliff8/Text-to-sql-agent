@@ -40,6 +40,26 @@ HAIKU_MAX_ITERS = 4        # schema is in the prompt: run_sql -> (fix) -> answer
 MAX_SQL_ERRORS = 5         # failed run_sql calls before giving up (matches the system prompt)
 MAX_HISTORY_TURNS = 5      # previous Q&A pairs sent along for follow-up questions
 
+# ── Dataset ───────────────────────────────────────────────────────────────────
+# Point the agent at any DuckDB file (see "Using your own dataset" in the README).
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _path_from_env(name: str, default=None):
+    """Env var holding a path; relative paths are resolved against the project folder."""
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    value = os.path.expanduser(value)
+    return value if os.path.isabs(value) else os.path.join(_HERE, value)
+
+
+DATABASE_PATH = _path_from_env("DATABASE_PATH", os.path.join(_HERE, "tpch.duckdb"))
+DATASET_NAME = os.getenv("DATASET_NAME", "").strip()                 # shown in the UI; default: file name
+DATASET_NOTES_FILE = _path_from_env("DATASET_NOTES_FILE")            # optional text added to the prompt
+DATASET_SUGGESTIONS_FILE = _path_from_env("DATASET_SUGGESTIONS_FILE")  # optional JSON [{"label","q"}, ...]
+SCHEMA_PROMPT_MAX_CHARS = int(os.getenv("SCHEMA_PROMPT_MAX_CHARS", "20000"))  # bigger schemas go via get_schema
+
 # ── Database limits ───────────────────────────────────────────────────────────
 MAX_ROWS = 100             # rows returned to the model / UI per query
 QUERY_TIMEOUT_S = float(os.getenv("QUERY_TIMEOUT_S", "15"))
@@ -56,7 +76,8 @@ CORS_ORIGINS = [
 ]
 
 # ── UI ────────────────────────────────────────────────────────────────────────
-SUGGESTIONS = [
+# Used only for the built-in TPC-H dataset (see dataset.py for other databases).
+TPCH_SUGGESTIONS = [
     {"label": "Top 3 nations by customers", "q": "What are the top 3 nations by number of customers?"},
     {"label": "Revenue by region", "q": "What is the total revenue by region?"},
     {"label": "Biggest customers", "q": "Who are the top 5 customers by total order value?"},

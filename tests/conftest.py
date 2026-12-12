@@ -23,3 +23,11 @@ def db(tmp_path, monkeypatch):
     yield path
     tools.reset_state()
     agent.get_system_blocks.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _release_shared_connection():
+    """tools keeps one read-only connection open; drop it after every test so no test blocks another."""
+    yield
+    tools.reset_state()
+    agent.get_system_blocks.cache_clear()

@@ -21,6 +21,7 @@ Usage:
   python evals.py q001 q002            # specific cases
   python evals.py --runs 3             # repeat each case to measure variance
   python evals.py --workers 1 -v       # sequential, verbose
+  python evals.py --cases my_cases.json   # your own dataset (same format as test_cases.json)
 """
 import argparse
 import json
@@ -34,7 +35,7 @@ from typing import List, Optional
 from agent import run_agent
 from tools import run_query
 
-CASES_PATH = os.path.join(os.path.dirname(__file__), "test_cases.json")
+CASES_PATH = os.environ.get("EVAL_CASES") or os.path.join(os.path.dirname(__file__), "test_cases.json")
 RESULTS_DIR = os.path.dirname(__file__)
 
 
@@ -290,8 +291,11 @@ if __name__ == "__main__":
     parser.add_argument("--runs", type=int, default=1, help="repeat each case N times")
     parser.add_argument("--temperature", type=float, default=0.0, help="sampling temperature (default 0)")
     parser.add_argument("--no-save", action="store_true", help="do not write eval_results_*.json")
+    parser.add_argument("--cases", help="test-case file for your own dataset (default: test_cases.json, the TPC-H suite)")
     parser.add_argument("-v", "--verbose", action="store_true")
     a = parser.parse_args()
+    if a.cases:
+        CASES_PATH = os.path.abspath(a.cases)
     run_evals(
         case_ids=a.case_ids or None, verbose=a.verbose, save_results=not a.no_save,
         workers=a.workers, runs=a.runs, temperature=a.temperature,

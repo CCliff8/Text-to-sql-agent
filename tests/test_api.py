@@ -6,6 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api
+import db_setup
+import tools
 import config
 from db_setup import DatabaseNotReady
 
@@ -22,7 +24,7 @@ def client(monkeypatch):
     return TestClient(api.app)
 
 
-def test_health_and_config(client):
+def test_health_and_config(client, db):
     assert client.get("/health").json() == {"status": "ok"}
     suggestions = client.get("/config").json()["suggestions"]
     assert suggestions and {"label", "q"} <= set(suggestions[0])
@@ -107,3 +109,16 @@ def test_stream_reports_errors_as_events(monkeypatch):
     r = TestClient(api.app).post("/ask/stream", json={"question": "x"})
     events = _events(r.text)
     assert events == [("error", {"detail": "Something went wrong while answering your question."})]
+
+
+def test_config_reports_dataset_and_placeholder(client, db):
+    cfg = client.get("/config").json()
+    assert cfg["dataset"] == "test"  # generic database: named after the file
+    assert cfg["placeholder"] == cfg["suggestions"][0]["q"]
+
+
+def test_config_survives_a_missing_database(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(db_setup, "DB_PATH", str(tmp_path / "absent.duckdb"))
+    tools.reset_state()
+    r = client.get("/config")
+    assert r.status_code == 200 and r.json()["suggestions"] == []
