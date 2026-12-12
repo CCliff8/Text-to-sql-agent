@@ -65,6 +65,20 @@ cd frontend && npm run dev                          # frontend
 
 Open <http://localhost:5173>.
 
+## Where things live
+
+All paths are relative to the repository root (the folder you cloned):
+
+| Path | What it is | In git? |
+|---|---|---|
+| `api.py`, `agent.py`, `tools.py`, `dataset.py`, `db_setup.py`, `config.py` | Backend | yes |
+| `frontend/` | React app | yes |
+| `tests/`, `test_cases.json` | Test suite and the TPC-H eval cases | yes |
+| `.env` | Your API key and settings (copy from `.env.example`) | no, git-ignored |
+| `tpch.duckdb` | The TPC-H demo database, created by `python db_setup.py` | no, git-ignored |
+| `*.duckdb` | Any database you build or point `DATABASE_PATH` at | no, git-ignored |
+| `eval_results_*.json` | Output of `python evals.py` | no, git-ignored |
+
 ## Configuration
 
 Defaults live in `config.py`. Override them in `.env`:
